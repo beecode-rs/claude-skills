@@ -627,6 +627,7 @@ Rule source: `references/architecture/file-organization-pattern.md` ("Placement 
 | `-util` file with domain logic | ❌ FAIL | Rename to `-service`, move to `business/service/` |
 | `-util` file that knows an external system's format (another tool's transcripts) | ❌ FAIL | `lib/<name>/` folder: `service.ts` + files by responsibility |
 | Startup code in a use case or service | ❌ FAIL | `app-boot/life-cycle/<name>-life-cycle.ts` |
+| Setup triggered at a module root, or anything in the entry point ahead of the starter apart from the boot logger line, an error tracker and a framework's first-import shim (logger injection in `config.ts`, a side-effect import of a setup module, a connection opened under its singleton, a warm-up call before `AppStarter`) | ❌ FAIL | `app-boot/life-cycle/<name>-life-cycle.ts` listed in the flow; the boot library's logger is handed over in the entry point, right before the starter |
 | Life cycle files directly in `app-boot/` | ❌ FAIL | `app-boot/life-cycle/` |
 | Controller registration code (channel → handler) in a life cycle | ❌ FAIL | `controller/<interface>/router.ts`; the life cycle only calls `register()` |
 | Several `registerX()` functions in one router | ❌ FAIL | One `register()`, domains separated by a one-word title comment, callbacks in `<domain>.ts` |

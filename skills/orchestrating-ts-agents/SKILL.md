@@ -3,11 +3,11 @@ name: orchestrating-ts-agents
 description: >-
   Plan and then actually run multi-agent work in a TypeScript / pnpm monorepo -
   decide which specialist does each piece (ts-implementer, ts-tester,
-  ts-reviewer, code-explorer, Explore, Plan, general-purpose), pick a
-  sequential or parallel shape, write each agent's prompt, spawn them, and
-  stitch the results back together. Use this skill whenever a TypeScript task
-  needs more than one pass: a feature or endpoint to implement then test then
-  review, a refactor spanning several packages, a migration or codemod, an
+  ts-reviewer, code-explorer, code-clerk, Explore, Plan, general-purpose),
+  pick a sequential or parallel shape, write each agent's prompt, spawn them,
+  and stitch the results back together. Use this skill whenever a TypeScript
+  task needs more than one pass: a feature or endpoint to implement then test
+  then review, a refactor spanning several packages, a migration or codemod, an
   audit or analysis document, or any request phrased as "plan this", "break
   this down", "orchestrate this", "which agent should do this", "use the ts
   agents", or "implement it and add tests". Reach for it before hand-rolling
@@ -54,17 +54,23 @@ agent would need more explaining than doing. If so, do it yourself.
 
 ### The TypeScript specialists
 
-| Agent | Model | Use it for | Notes |
+Agents are listed by tier, not by model. Each tool pins its own models per
+agent (reasoning is the strongest, execution the mid, mechanical the fast
+one), so the same bench works everywhere. The pins live in the tool's config,
+never in this skill.
+
+| Agent | Tier | Use it for | Notes |
 |---|---|---|---|
-| `ts-implementer` | sonnet | Writing or changing code: features, endpoints, components, refactors, migrations | Full tools. Self-invokes `writing-clean-ts` + `mono-repo-typescript` - don't restate those conventions in the prompt |
-| `ts-tester` | sonnet | Adding or extending tests for code that already exists | Full tools. Self-invokes `contract-testing-ts`; prefers `*.contract.yaml` over Vitest |
-| `ts-reviewer` | opus | Gating a diff, or judging existing code against the clean-architecture standards | Read-only. Returns findings, never edits |
+| `ts-implementer` | Execution | Writing or changing code: features, endpoints, components, refactors, migrations | Full tools. Self-invokes `writing-clean-ts` + `mono-repo-typescript` - don't restate those conventions in the prompt |
+| `ts-tester` | Execution | Adding or extending tests for code that already exists | Full tools. Self-invokes `contract-testing-ts`; prefers `*.contract.yaml` over Vitest |
+| `ts-reviewer` | Reasoning | Gating a diff, or judging existing code against the clean-architecture standards | Read-only by its permissions. Returns findings, never edits |
 
 ### General agents, for work outside the clean-TS scope
 
 | Agent | Use it for |
 |---|---|
 | `code-explorer` | "Where is X handled?", "what calls Y?", tracing a flow or mapping a subsystem. Read-only, uses codegraph when the repo is indexed. First stop for any code you haven't read |
+| `code-clerk` | Mechanical edits you have already fully specified: moves, renames, an explicit edit list. It executes the list and proves it with typecheck; it does not analyze or decide |
 | `Explore` | Broad fan-out search across many files or naming conventions when you need the conclusion, not the files |
 | `Plan` | Architectural strategy for a large change where the approach itself is the open question |
 | `general-purpose` | Non-TS work: config, YAML, shell, CI, Docker, docs, data wrangling, writing a standalone report |
@@ -74,6 +80,16 @@ Match the agent to the work rather than forcing everything through the `ts-*`
 specialists. A CI pipeline fix is `general-purpose` work. A "where does auth
 happen" question is `code-explorer` work. The specialists exist to apply specific
 skills to TypeScript source - that's their edge, and it's wasted elsewhere.
+
+The built-in agents have different names in each tool:
+
+| Need | Claude Code | OpenCode |
+|---|---|---|
+| Quick lookup | `Explore` | `explore` |
+| General work | `general-purpose` | `general` |
+| Planning | `Plan` | none you can spawn: `plan` is a main-thread agent, so plan in the main thread |
+| Continue a child with its context | `SendMessage` | a `subagent` call with the child's `sessionID` |
+| Isolated parallel writer | `isolation: "worktree"` | `opencode.worktree_create`, then move the session into it |
 
 ## Choose the shape from the data dependencies
 
@@ -113,6 +129,11 @@ Every prompt needs:
 4. **The boundary** - what's explicitly out of scope, so the agent doesn't
    helpfully refactor half the package.
 5. **What to return** - the shape you need to feed the next stage or the user.
+6. **The decisions already made** - the choices that are not up for debate:
+   which existing pattern to mirror, which library, the error shape, where the
+   code goes. Most agents run on a cheaper model than you do, and a cheaper
+   model executes decisions well but guesses badly. Every decision you leave
+   out comes back as an assumption in the report, which you then review.
 
 **Example - stage 2 of a pipeline, after the implementer reported back:**
 
@@ -133,6 +154,11 @@ Every prompt needs:
 Compare that to "write tests for the new rate limiter" and the difference in what
 comes back is the whole value of this skill.
 
+The agents already know when to bring a question back instead of guessing:
+every agent file carries the same ladder, from "decide and say so" to "stop
+and ask". So don't restate that in a prompt. Do tell them what is already
+decided.
+
 ## Running the plan
 
 State the plan compactly first - a few lines naming each stage, its agent, and
@@ -143,15 +169,20 @@ a genuine fork where either choice would produce materially different work.
 Mechanics worth knowing:
 
 - **Parallel means one message, several `Agent` calls.** Calls in separate
-  messages run one after another.
+  messages run one after another. In OpenCode, subagents always run in the
+  background: you are told when a child goes idle, so end your turn or do
+  other work instead of waiting on the call.
 - **Sequential means read the result, then write the next prompt.** The
   hand-off is the point; if you were going to send stage 2 unchanged regardless of
   stage 1's output, the stages weren't really dependent.
 - **`isolation: "worktree"`** for parallel writers, so they don't fight over the
   same files. It costs setup time, so skip it for read-only agents and for writers
-  already separated by package.
+  already separated by package (Claude Code). In OpenCode, create one with
+  `opencode.worktree_create` and move the session into it.
 - **`SendMessage`** continues an agent you already spawned, with its context
   intact - much cheaper than a fresh agent for "also handle the null case".
+  In OpenCode, continue it with a `subagent` call that passes the child's
+  `sessionID`.
 - **A subagent's report is not shown to the user.** Only what you write is. Relay
   the substance.
 - **Never invent an agent's result.** If a background agent hasn't reported, say
@@ -168,6 +199,12 @@ Read each report skeptically; agents sometimes claim success they didn't verify.
   confirmed correctness bugs back to `ts-implementer` with the finding quoted and
   the file:line included. Drop findings that are stylistic noise or that the user
   explicitly ruled out. Don't fan out one agent per nit.
+- **A stage comes back with questions** - it stopped at a safe point and listed
+  them under "Questions for the orchestrator". Answer by number on the same
+  child (see the mechanics above): "Q1: A, because ...; Q2: proceed with your
+  recommendation". It sent a recommendation so that your answer can be one
+  line. A second round of questions means your prompt left out a decision:
+  answer it, then add that decision to the next prompt.
 - **A stage fails or comes back thin** - decide whether to retry with a sharper
   prompt, take it over yourself, or surface the blocker. Re-running the same vague
   prompt gets the same vague answer.

@@ -264,9 +264,11 @@ packages/node-core/
 
 ### Entry Point Example (main.ts)
 
-The entry point only starts the app flow. The flow and its life cycles live in
-`src/app-boot/` and follow the `writing-clean-ts` app-boot layer (Express starts inside a
-life cycle, config comes from `#src/util/config.js`, logging goes through `logger()`, never
+The entry point hands the boot library its logger on the line before the starter
+and starts the app flow. Every other setup trigger is a life cycle listed in the
+flow. The flow and its life cycles live in `src/app-boot/` and follow the
+`writing-clean-ts` app-boot layer (Express starts inside a life cycle, config
+comes from `#src/util/config.js`, logging goes through `logger()`, never
 `console`).
 
 ```typescript

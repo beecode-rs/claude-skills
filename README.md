@@ -6,7 +6,7 @@ Each skill lives under `skills/<name>/` as a `SKILL.md` (with frontmatter descri
 
 Standalone shell tools live under `scripts/<name>/`, each with its own README and install instructions.
 
-Subagents for Claude Code live under `agents/<name>.md`, each with frontmatter that sets its description, tools, and model.
+Subagents for Claude Code and OpenCode live under `agents/<name>.md`. Each tool takes the model an agent runs on from its own config, as described in [Agent models](resource/doc/agent-models.md).
 
 ## Table of contents
 
@@ -16,6 +16,7 @@ Subagents for Claude Code live under `agents/<name>.md`, each with frontmatter t
   - [Skill installation](#skill-installation)
 - [Available agents](#available-agents)
   - [Agent installation](#agent-installation)
+- [Agent models](#agent-models)
 - [Available scripts](#available-scripts)
 - [License](#license)
 
@@ -67,35 +68,31 @@ Claude auto-discovers skills on startup and activates them based on the `descrip
 
 ## Available agents
 
-A small team of [Claude Code subagents](https://code.claude.com/docs/en/sub-agents): three `ts-*` specialists for TypeScript work in a pnpm monorepo, plus `code-explorer` for read-only code investigation and `ts-planner` for planning. Each one runs a delegated task in its own context window, with its own system prompt, tools, and model, and hands only its final report back to the main thread.
+A small team of subagents for [Claude Code](https://code.claude.com/docs/en/sub-agents) and OpenCode: three `ts-*` specialists for TypeScript work in a pnpm monorepo, plus `code-explorer` for read-only code investigation, `code-clerk` for mechanical repository work, and `ts-planner` for planning. Each one runs a delegated task in its own context window, with its own system prompt, tools, and model, and hands only its final report back to the main thread.
 
 | Agent | What it does |
 |-------|--------------|
-| [code-explorer](agents/code-explorer.md) | **Read-only code investigation** and the first stop for any question about code you have not read yet: locates symbols, traces call paths and data flow, maps subsystems and module boundaries, and answers "where is X", "who calls Y", "how does this flow work", and "what breaks if I change Z". Uses codegraph for one-round-trip cross-file analysis when the project is indexed and Grep/Glob/Read when it is not, and returns navigable findings (`file:line`, call chains) instead of file dumps, so the caller's context stays lean. Never modifies anything. Runs on Haiku. |
-| [ts-implementer](agents/ts-implementer.md) | Implements a **well-scoped TypeScript task end to end** in a pnpm monorepo: invokes the `writing-clean-ts` and `mono-repo-typescript` skills, reads the target package, and mirrors its naming, structure, and comment density. Stays inside the task's scope and adds no dependencies without asking. Before finishing, it runs typecheck/build for the touched package and reports the result, a short summary of what changed, and any decisions or open questions. Runs on Sonnet with full tool access. |
+| [code-explorer](agents/code-explorer.md) | **Read-only code investigation** and the first stop for any question about code you have not read yet: locates symbols, traces call paths and data flow, maps subsystems and module boundaries, and answers "where is X", "who calls Y", "how does this flow work", and "what breaks if I change Z". Uses codegraph for one-round-trip cross-file analysis when the project is indexed and Grep/Glob/Read when it is not, and returns navigable findings (`file:line`, call chains) instead of file dumps, so the caller's context stays lean. Never modifies anything. Runs on the execution tier. |
+| [code-clerk](agents/code-clerk.md) | **Mechanical repository work only**: moves or renames files and updates the references it is given, and applies an explicit edit list. Not for analysis, tracing flows, design, or writing new logic. Works through the list as given without expanding it, reports references it was not told about instead of fixing them, and always proves its work with typecheck and a search for stale references. Runs on the mechanical tier. |
+| [ts-implementer](agents/ts-implementer.md) | Implements a **well-scoped TypeScript task end to end** in a pnpm monorepo: invokes the `writing-clean-ts` and `mono-repo-typescript` skills, reads the target package, and mirrors its naming, structure, and comment density. Stays inside the task's scope and adds no dependencies without asking. Before finishing, it runs typecheck/build for the touched package and reports the result, a short summary of what changed, and any decisions or open questions. Runs on the execution tier with full tool access. |
 | [ts-planner](agents/ts-planner.md) | **Breaks a TypeScript task into an orchestration plan** instead of writing code: inspects the repo to see which packages and areas are involved, routes each piece of work to the best-fit agent (the `ts-*` specialists or the built-in `Explore`, `Plan`, `general-purpose`, and `claude-code-guide` agents), picks a sequential pipeline, a parallel fan-out, or a single agent based on the data dependencies, and drops any agent that adds no value. Returns a ready-to-run plan with the exact prompt for each step; it never spawns agents itself, because only the main thread can. Runs on Opus. |
-| [ts-reviewer](agents/ts-reviewer.md) | Skeptical **read-only reviewer** for diffs and existing code: applies the `writing-clean-ts` and `mono-repo-typescript` skills to find correctness bugs (logic, edge cases, async, types), reuse and simplification opportunities, dead code, and missing or weak test coverage checked against the `contract.yaml` conventions. Reports only findings it can justify, marks uncertain ones as uncertain, cites every finding as `file:line`, and leads with the highest-severity items. Never edits files. Runs on Opus. |
-| [ts-tester](agents/ts-tester.md) | Writes **automated tests for a TypeScript change**, preferring `contract.yaml` tests through the `contract-testing-ts` skill over Vitest unit tests, and falling back to Vitest only for cases contracts cannot express (complex async sequences, dynamic assertions, internal call-order mocking). Reads the code under test and the package's existing tests and matches their style, naming, and fixtures. Before finishing, it runs the tests for the touched package and reports a short summary of the tests added plus any coverage gaps or open questions. Runs on Sonnet with full tool access. |
+| [ts-reviewer](agents/ts-reviewer.md) | Skeptical **read-only reviewer** for diffs and existing code: applies the `writing-clean-ts` and `mono-repo-typescript` skills to find correctness bugs (logic, edge cases, async, types), reuse and simplification opportunities, dead code, and missing or weak test coverage checked against the `contract.yaml` conventions. Reports only findings it can justify, marks uncertain ones as uncertain, cites every finding as `file:line`, and leads with the highest-severity items. Never edits files. Runs on the reasoning tier. |
+| [ts-tester](agents/ts-tester.md) | Writes **automated tests for a TypeScript change**, preferring `contract.yaml` tests through the `contract-testing-ts` skill over Vitest unit tests, and falling back to Vitest only for cases contracts cannot express (complex async sequences, dynamic assertions, internal call-order mocking). Reads the code under test and the package's existing tests and matches their style, naming, and fixtures. Before finishing, it runs the tests for the touched package and reports a short summary of the tests added plus any coverage gaps or open questions. Runs on the execution tier with full tool access. |
 
 `ts-implementer` and `ts-reviewer` invoke the [writing-clean-ts](skills/writing-clean-ts/) and [mono-repo-typescript](skills/mono-repo-typescript/) skills while they work, so install those as well. To run several of these agents on one task (implement, test, then review), use the [orchestrating-ts-agents](skills/orchestrating-ts-agents/) skill in the main thread: it plans who does what and in what order, then spawns the agents, since only the main thread can spawn subagents. Use `ts-planner` when you want that plan on its own, without running it.
 
 ### Agent installation
 
-`npx skills add` installs skills, not agents. Claude Code loads subagents from `.claude/agents/` (current project) or `~/.claude/agents/` (all your projects), so copy the agent files into one of those directories.
+`npx skills add` installs skills, not agents. Each tool loads the agents from its own folder, and the two tools pin a model differently, so each needs the file in its own form:
 
-**From a local clone**, install every agent into the project:
+- **Claude Code** loads subagents from `.claude/agents/` (current project) or `~/.claude/agents/` (all your projects). The agent files keep each agent's Claude Code model and tool restrictions in a `claude:` frontmatter block. The block has to be flattened into top-level keys as the file is copied, because Claude Code ignores it while it is nested.
+- **OpenCode** loads the files unchanged from `.opencode/agents/` (current project) or `~/.config/opencode/agents/` (all your projects), ignores the `claude:` block, and takes each agent's model from the `agents` block of `opencode.jsonc`.
 
-```bash
-mkdir -p .claude/agents
-cp agents/*.md .claude/agents/
-```
+The commands for both tools, from a clone or without one, are in [Agent models](resource/doc/agent-models.md).
 
-**Without a clone**, download a single agent:
+## Agent models
 
-```bash
-mkdir -p ~/.claude/agents
-curl -fsSL -o ~/.claude/agents/ts-implementer.md https://raw.githubusercontent.com/beecode-rs/claude-skills/main/agents/ts-implementer.md
-```
+Each agent has a tier: **reasoning** for the orchestrator and the reviewer, **execution** for the implementer, the tester and the explorer, and **mechanical** for the clerk. OpenCode and Claude Code each map those tiers to their own models, so no agent file names a model at the top level. OpenCode reads its pins from the `agents` block of `opencode.jsonc`. Claude Code reads them from the `model` field of the agent file's frontmatter, which the install step renders from the file's `claude:` block. The table of agent, tier and model per tool, both config files, and the steps for adding or changing an agent are in [Agent models](resource/doc/agent-models.md).
 
 ## Available scripts
 

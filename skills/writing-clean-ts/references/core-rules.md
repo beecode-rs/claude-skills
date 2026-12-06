@@ -57,7 +57,7 @@ The dividing line for where domain logic lives is **domain-awareness**: code tha
 
 | Layer | Pattern | Location | Notes |
 |-------|---------|----------|-------|
-| **App Boot** | `AppFlow` + `LifeCycle` classes | `src/app-boot/`, `src/app-boot/life-cycle/` | |
+| **App Boot** | `AppFlow` + `LifeCycle` classes | `src/app-boot/`, `src/app-boot/life-cycle/` | Every setup trigger is a life cycle; the entry point only hands over the boot logger |
 | **Controller** (interface: HTTP, frontend router, queue, event bus, IPC, cron) | Plain object per interface; frontend router controllers are function components | `src/controller/<interface>/` | Non-HTTP interfaces: `router.ts` + one handler file per domain |
 | **Component** | Folder (selector singleton + strategy classes) | `src/business/component/` | |
 | **Service** | Singleton/Class/Factory | `src/business/service/` | |
@@ -363,6 +363,7 @@ export class ProjectRepo extends CommonRepo<ProjectEntity, ProjectModel> {
 - ❌ Repo that reads/writes files or knows a path → ✅ Repo speaks business words; the DAL owns `fs`, paths, and `read`/`write`
 - ❌ Services taking settings as a param they could fetch → ✅ The service calls the repo itself
 - ❌ Startup work in a use case, or a life cycle exposing public getters → ✅ Startup work is a life cycle; shared state lives in a lib/business `-singleton`
+- ❌ Setup triggered from a module root or from the entry point: `setAppBootLogger(logger())` in `config.ts`, a data source initialized under its singleton, `import '#src/util/logger-setup'`, a cache warmed ahead of the starter → ✅ A life cycle in `app-boot/life-cycle/` makes the call from its create hook and the flow lists it; the entry point keeps only the boot library's logger (`setAppBootLogger(logger())` right before the starter), an error tracker that must catch boot failures and a framework's first-import shim
 - ❌ Mutating a param (`items.push(x)`, `trigger.status = ...`) → ✅ Return a new value
 
 ## Key Rules

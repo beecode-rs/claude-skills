@@ -88,10 +88,12 @@ src/
 
 ## Entry and boot
 
-**`src/main.ts`** - demonstrates: the entry point only starts the flow
-(`references/architecture/app-boot-layer.md`); no business logic, no signal
-handling (`AppStarter` owns SIGTERM/SIGINT), no `console` (logger), and
-`reflect-metadata` imported before anything that loads entities.
+**`src/main.ts`** - demonstrates: the entry point hands the boot library the
+shared logger on the line before the starter (the one setup it keeps; a life
+cycle cannot do it, because a create hook only runs inside the starter) and
+starts the flow (`references/architecture/app-boot-layer.md`); no business
+logic, no signal handling (`AppStarter` owns SIGTERM/SIGINT), no `console`
+(logger), and `reflect-metadata` imported before anything that loads entities.
 
 ```typescript
 import 'reflect-metadata'
@@ -191,8 +193,10 @@ export const constant = {
 ```
 
 **`src/util/logger.ts`** - demonstrates: the well-known util file invoked as
-`logger()`; one instance behind `singletonPattern`; import msh packages through
-their main entry (confirm exact paths with the `implementing-msh` skill).
+`logger()`; one instance behind `singletonPattern`; it only builds the logger
+(the entry point hands it to app boot, this file triggers nothing); import msh
+packages through their main entry (confirm exact paths with the
+`implementing-msh` skill).
 
 ```typescript
 import { type LoggerStrategy, LogLevel } from '@beecode/msh-logger'
@@ -538,7 +542,9 @@ single-use schemas (a `listId` path schema, a PATCH body with a
 Nothing structural: no relative imports, no folder-per-file, no bare function
 exports, no constructor DI, no `interface` models, no `null` in business
 shapes, no module-level helpers, no hardcoded tunables, no `console`, no `let`,
-no comments. That is the round-trip guarantee this example exists to teach:
+no comments, and no setup trigger outside a life cycle apart from the boot
+logger line in the entry point (`config.ts` starts nothing). That is the
+round-trip guarantee this example exists to teach:
 generate by these references and the cleanup checklist
 (`references/commands/cleanup.md`) has nothing left to say except what only
 the scripts can judge (run `lint`).

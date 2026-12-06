@@ -85,6 +85,7 @@ Rules:
 - **Every env key is declared in the resolver**, not in hand-written getters. `mshEnvResolver` validates all keys in one pass and returns a typed, deeply frozen object; no `.value` calls are needed on the result.
 - **Config is immutable.** It describes how the app was started. Nothing writes to it after startup, not even "just this one flag". If a value must change at runtime, it is runtime state (below).
 - **Raw environment passthrough is separate.** When code needs the raw environment as a whole (for example to forward it to a child process), it calls `processEnv()` from `config.ts`. The raw env never becomes part of the `config` object.
+- **`config.ts` sets up config and nothing else.** Its top level holds the resolver call and the exports. It never triggers the setup of another module: no `setAppBootLogger(logger())`, no log line, no `init()` call. Such a trigger is hidden code (the file name says config, the file also sets up something else). The boot library gets its logger from the entry point, on the line before the starter (`references/architecture/app-boot-layer.md`); any other trigger is a life cycle of the app boot layer
 - Group config keys the same way as constants: nested by the part of the app that uses them, named by what the value is.
 
 ## Runtime State
@@ -122,4 +123,5 @@ This is the one sanctioned piece of mutable module state in the util layer, and 
 - [ ] Every time value is in milliseconds with an `Ms` key
 - [ ] `min`/`max`/`default` sit under the value they describe
 - [ ] `process.env` appears only in `config.ts`; `process.platform` only in `os-util.ts`
+- [ ] `config.ts` resolves config only: no logger injection, log line or another module's setup at its top level
 - [ ] Nothing writes to `config` after startup; runtime changes go through a util memory module or a repo

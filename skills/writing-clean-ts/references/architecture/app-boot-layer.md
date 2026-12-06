@@ -6,6 +6,7 @@ The App Boot Layer owns application startup and shutdown: it brings resources up
 
 - [Implementation Package](#implementation-package)
 - [What Belongs Here](#what-belongs-here)
+- [Setup Triggers Are Life Cycles](#setup-triggers-are-life-cycles)
 - [File Organization](#file-organization)
 - [Life Cycle Shape](#life-cycle-shape)
 - [Flow Order](#flow-order)
@@ -29,6 +30,77 @@ Anything that must happen **once, while the app starts or stops**:
 
 A "use case" or "service" whose only job is to run at startup is misfiled: it is a life cycle. Conversely, a life cycle holds **no business logic** of its own. It calls into the business, controller, or lib layer. Reusable logic found inside a life cycle is extracted to a service (domain-aware) or lib module (infrastructure), and when that logic must keep state across calls it becomes a `-singleton` there.
 
+## Setup Triggers Are Life Cycles
+
+Every setup step of the application is one call that a life cycle makes from its create hook, and the flow lists those life cycles in one place. Nothing else may start setup. That is what prevents cascade execution: when a module triggers the setup of another module, the setup is hidden, because the file name of the first module does not mention it and the import graph decides when it runs.
+
+- **A module's top level only defines things**: its exports, the resolver call in `config.ts`, a `singletonPattern` accessor. It never triggers the setup of another module. `config.ts` resolving the environment is config setting up config. `config.ts` calling `setAppBootLogger(logger())` is config setting up the logger, and that is hidden code
+- **Each trigger is its own life cycle**, even when there is nothing to tear down. The destroy hook stays and returns `undefined`, so the step is visible in the flow, in the shutdown log and in a test's smaller flow
+
+❌ Triggers outside a life cycle. In `config.ts` the top level sets up the logger; `logger-setup.ts` exists only for what it does at load time, so `main.ts` imports it for that side effect; the cache singleton opens its connection at import:
+
+```typescript
+// src/util/config.ts
+setAppBootLogger(logger())
+
+// src/util/logger-setup.ts
+setAppBootLogger(logger())
+
+// src/main.ts
+import '#src/util/logger-setup'
+
+// src/lib/redis-cache-singleton.ts
+void cacheSingleton().connect()
+```
+
+✅ The logger is handed over in the entry point, right before the starter; the cache connection is a life cycle:
+
+```typescript
+// src/main.ts
+import 'reflect-metadata'
+
+import { AppStarter, setAppBootLogger } from '@beecode/msh-app-boot'
+
+import { DesktopApp } from '#src/app-boot/desktop-app'
+import { logger } from '#src/util/logger'
+
+setAppBootLogger(logger())
+
+new AppStarter(new DesktopApp()).start().catch((err: unknown) => {
+  logger().error('Desktop app failed to start', { error: err })
+  process.exit(1)
+})
+```
+
+```typescript
+// src/app-boot/life-cycle/cache-life-cycle.ts
+import { LifeCycle } from '@beecode/msh-app-boot'
+
+import { cacheSingleton } from '#src/lib/redis-cache-singleton'
+
+export class CacheLifeCycle extends LifeCycle {
+  constructor() {
+    super({ name: 'Cache' })
+  }
+
+  protected async _createFn(): Promise<void> {
+    await cacheSingleton().connect()
+  }
+
+  protected async _destroyFn(): Promise<void> {
+    await cacheSingleton().quit()
+  }
+}
+```
+
+### What the entry point keeps
+
+Three kinds of line may sit in the entry point ahead of the starter, and nothing else:
+
+- **The boot library's logger:** `setAppBootLogger(logger())` on the line before `new AppStarter(...)`. The starter logs every create and destroy step through that logger, and a life cycle cannot do this job: its create hook only runs inside `AppStarter.start()`, so a logger life cycle loses its own start line and leaves any step listed ahead of it failing silently
+- **An error tracker** that must be live before any life cycle runs, because its job is to catch what the boot itself throws (`errorReporterService.init()`)
+- **A side-effect shim** a framework needs as its first import (`import 'reflect-metadata'`)
+
 ## File Organization
 
 ```
@@ -44,7 +116,7 @@ src/app-boot/
 
 - Every life cycle is a class in `app-boot/life-cycle/`, file `<name>-life-cycle.ts`, export `<Name>LifeCycle`
 - The flow file is named for **what the app is** (`desktop-app.ts`, `api-server.ts`, `worker.ts`), never after the project (`usage-pulse-app-flow.ts`)
-- The process entry point (`src/index.ts`, `src/main/index.ts`) only starts the flow
+- The process entry point (`src/index.ts`, `src/main/index.ts`) hands the boot library its logger and starts the flow
 
 A complete standalone worked example (AppFlow, database + express life cycles, `AppStarter` entry point) is `references/architecture/example-app.md`.
 
@@ -144,3 +216,4 @@ Tests boot only the life cycles they need by building a smaller flow (for exampl
 4. **No public getters on life cycles**: shared state lives in a lib/business `-singleton`
 5. **Startup work belongs here**, not in use cases
 6. **Order by dependency**: foundation sequentially, interfaces in parallel; shutdown runs in reverse
+7. **Every setup trigger is a life cycle**, with one exception: the boot library's logger is handed over in the entry point, on the line before the starter, next to an error tracker that must catch boot failures and a framework's first-import shim
